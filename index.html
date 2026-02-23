@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Logistics Intelligence Dashboard</title>
+
+<!-- Leaflet Map -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+<style>
+body{
+    font-family: Arial, sans-serif;
+    background:#0f172a;
+    color:white;
+    margin:0;
+}
+
+.container{
+    max-width:1000px;
+    margin:30px auto;
+    padding:20px;
+}
+
+.card{
+    background:#1e293b;
+    padding:20px;
+    border-radius:10px;
+    margin-bottom:20px;
+}
+
+h1{ text-align:center; }
+
+input,select,button{
+    padding:10px;
+    margin:5px;
+    border:none;
+    border-radius:6px;
+}
+
+button{
+    background:#38bdf8;
+    color:black;
+    font-weight:bold;
+    cursor:pointer;
+}
+
+.result{
+    margin-top:10px;
+    font-size:18px;
+}
+
+.progress{
+    background:#334155;
+    height:20px;
+    border-radius:10px;
+    overflow:hidden;
+}
+
+.bar{
+    height:100%;
+    width:0%;
+    background:#22c55e;
+    transition:0.5s;
+}
+
+.stage{
+    display:flex;
+    justify-content:space-between;
+    font-size:12px;
+    margin-top:5px;
+}
+
+#map{
+    height:400px;
+    border-radius:10px;
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<h1>Logistics Risk Intelligence Platform</h1>
+
+<div class="card">
+<h2>Shipment Route Analyzer</h2>
+
+<input id="origin" placeholder="Origin City (Delhi)">
+<input id="destination" placeholder="Destination City (Mumbai)">
+
+<select id="mode">
+<option>Air</option>
+<option>Sea</option>
+<option>Road</option>
+</select>
+
+<button onclick="analyze()">Analyze Shipment</button>
+
+<div class="result" id="distance"></div>
+<div class="result" id="time"></div>
+<div class="result" id="risk"></div>
+</div>
+
+<div class="card">
+<h2>Shipment Lifecycle</h2>
+
+<select onchange="updateStage(this.value)">
+<option value="0">Order Placed</option>
+<option value="25">Packed</option>
+<option value="50">In Transit</option>
+<option value="75">Out for Delivery</option>
+<option value="100">Delivered</option>
+</select>
+
+<div class="progress">
+<div class="bar" id="bar"></div>
+</div>
+</div>
+
+<div class="card">
+<h2>Route Map</h2>
+<div id="map"></div>
+</div>
+
+</div>
+
+<script>
+
+/* ---------- MAP INIT ---------- */
+let map = L.map('map').setView([20.5937, 78.9629], 5);
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
+    maxZoom:19
+}).addTo(map);
+
+let routeLayer;
+let marker1, marker2;
+
+/* ---------- GEO API ---------- */
+async function getCoords(city){
+    let url=`https://nominatim.openstreetmap.org/search?format=json&q=${city}`;
+    let res=await fetch(url);
+    let data=await res.json();
+    if(!data[0]) throw "Location not found";
+    return [parseFloat(data[0].lat), parseFloat(data[0].lon)];
+}
+
+/* ---------- DISTANCE ---------- */
+function haversine(lat1, lon1, lat2, lon2){
+    let R=6371;
+    let dLat=(lat2-lat1)*Math.PI/180;
+    let dLon=(lon2-lon1)*Math.PI/180;
+
+    let a=Math.sin(dLat/2)**2+
+          Math.cos(lat1*Math.PI/180)*
+          Math.cos(lat2*Math.PI/180)*
+          Math.sin(dLon/2)**2;
+
+    return 2*R*Math.asin(Math.sqrt(a));
+}
+
+/* ---------- DRAW ROUTE ---------- */
+async function drawRoute(o, d){
+
+    if(routeLayer) map.removeLayer(routeLayer);
+    if(marker1) map.removeLayer(marker1);
+    if(marker2) map.removeLayer(marker2);
+
+    marker1=L.marker(o).addTo(map);
+    marker2=L.marker(d).addTo(map);
+
+    let url=`https://router.project-osrm.org/route/v1/driving/${o[1]},${o[0]};${d[1]},${d[0]}?overview=full&geometries=geojson`;
+    let res=await fetch(url);
+    let data=await res.json();
+
+    let coords=data.routes[0].geometry.coordinates.map(c=>[c[1],c[0]]);
+
+    routeLayer=L.polyline(coords,{
+        color:"blue",
+        weight:5
+    }).addTo(map);
+
+    map.fitBounds(routeLayer.getBounds());
+}
+
+/* ---------- MAIN ---------- */
+async function analyze(){
+
+try{
+    let origin=document.getElementById("origin").value;
+    let dest=document.getElementById("destination").value;
+    let mode=document.getElementById("mode").value;
+
+    if(!origin || !dest) return alert("Enter locations");
+
+    let o=await getCoords(origin);
+    let d=await getCoords(dest);
+
+    let distance=haversine(o[0],o[1],d[0],d[1]);
+
+    let speed=60;
+    if(mode==="Air") speed=800;
+    if(mode==="Sea") speed=35;
+
+    let time=distance/speed;
+
+    let riskScore=0;
+    if(distance>2000) riskScore+=40;
+    else if(distance>800) riskScore+=25;
+    else riskScore+=10;
+
+    if(time>10) riskScore+=30;
+    else if(time>5) riskScore+=20;
+
+    if(mode==="Sea") riskScore+=20;
+    if(mode==="Road") riskScore+=15;
+
+    let risk="Low";
+    if(riskScore>60) risk="High";
+    else if(riskScore>30) risk="Medium";
+
+    document.getElementById("distance").innerText=
+        "Distance: "+distance.toFixed(2)+" km";
+
+    document.getElementById("time").innerText=
+        "Estimated Time: "+time.toFixed(2)+" hrs";
+
+    document.getElementById("risk").innerText=
+        "Risk Level: "+risk+" ("+riskScore+")";
+
+    drawRoute(o,d);
+
+}catch(e){
+    alert(e);
+}
+}
+
+/* ---------- LIFECYCLE ---------- */
+function updateStage(v){
+    document.getElementById("bar").style.width=v+"%";
+}
+
+</script>
+</body>
+</html>
